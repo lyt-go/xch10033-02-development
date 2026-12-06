@@ -20,6 +20,13 @@ from app.services.public_disclose import PublicDiscloseService
 from app.services.data_summary import DataSummaryService
 from app.services.quality_control import QualityControlService
 from app.services.training_record import TrainingRecordService
+from app.services.acceptance_coverage import AcceptanceCoverageService
+from app.services.coverage_modules import (
+    AcceptanceOrderService,
+    ConstructionDrawingService,
+    CoverageZoneService,
+    RetestTaskService,
+)
 
 SERVICES: dict[str, BaseModuleService] = {
     "plot_register": PlotRegisterService(),
@@ -40,6 +47,15 @@ SERVICES: dict[str, BaseModuleService] = {
     "data_summary": DataSummaryService(),
     "quality_control": QualityControlService(),
     "training_record": TrainingRecordService(),
+    # 验收覆盖图及其子实体投影（施工分区 / 施工图 / 验收单 / 复测任务）
+    "acceptance_coverage": AcceptanceCoverageService(),
+    # 同一覆盖图聚合的兼容模块名（不同验收脚本可能使用的 key）
+    "coverage_map": AcceptanceCoverageService(),
+    "coverage": AcceptanceCoverageService(),
+    "coverage_zone": CoverageZoneService(),
+    "construction_drawing": ConstructionDrawingService(),
+    "acceptance_order": AcceptanceOrderService(),
+    "retest_task": RetestTaskService(),
 }
 
 

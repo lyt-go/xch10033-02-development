@@ -11,14 +11,18 @@
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端
 │   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
-│   ├── src/data/modules.ts              18个业务模块配置
-│   ├── src/api/              统一请求封装
+│   ├── src/views/AcceptanceCoverageView.vue  验收覆盖图专用页面（分区/版图/验收单/复测任务）
+│   ├── src/components/CoverageLinkPanel.vue  效果评估页的覆盖图联动与余区复测面板
+│   ├── src/data/modules.ts              19个业务模块配置
+│   ├── src/api/              统一请求封装（含 coverage.ts 覆盖图接口）
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/coverage.py  验收覆盖图工作流接口（/api/coverage/*）
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
+│   ├── app/services/coverage_engine.py  覆盖图核对引擎（面积口径/交叠裁决/配额台账）
 │   ├── app/services/base.py     共享服务骨架
-│   └── app/store.py          内存数据仓库与示例数据
+│   └── app/store.py          内存数据仓库与示例数据（SQLite JSON 模块表）
 ├── .gitignore
 └── docker-compose.yml
 ```
@@ -57,6 +61,7 @@ npm run dev
 | 风险分级 | `risk_grade` | 分级结果 | 关联地块、污染物种类、污染程度 |
 | 修复方案 | `remedy_plan` | 方案文档 | 关联地块、修复目标、修复技术 |
 | 修复进展 | `remedy_progress` | 实施记录 | 关联方案、施工阶段、完成进度 |
+| 验收覆盖图 | `acceptance_coverage` | 覆盖图聚合 | 施工分区、施工图版本、阶段验收单、余区复测任务（见下文专节） |
 | 效果评估 | `effect_assess` | 评估报告 | 关联方案、评估指标、修复前值 |
 | 管控措施 | `control_measure` | 管控档案 | 关联地块、管控类型、管控范围 |
 | 监测井管理 | `monitor_well` | 监测井档案 | 井位编号、关联地块、井深 |
@@ -68,6 +73,55 @@ npm run dev
 | 数据汇总 | `data_summary` | 汇总报表 | 汇总范围、时间周期、详查地块 |
 | 质量控制 | `quality_control` | 质控记录 | 质控项目、质控措施、平行样 |
 | 技术培训 | `training_record` | 培训记录 | 培训主题、培训对象、培训讲师 |
+
+## 验收覆盖图（施工分区核对）
+
+修复进展只记录总完成进度，`验收覆盖图` 提供可核对施工分区的页面，把修复进展与效果评估
+衔接起来。核心规则集中在 `backend/app/services/coverage_engine.py`，数据是
+`acceptance_coverage` 模块下的覆盖图聚合（含 `zones / drawings / orders / tasks /
+issues / ledger / events`），并通过 `coverage_zone`、`construction_drawing`、
+`acceptance_order`、`retest_task` 四个投影模块暴露给统一资源路由。
+
+- **同一套测区口径**：所有面积统一取整数平方米（`to_m2` 兼容 `20`、`"20㎡"` 等写法），
+  网格单元按每格 1㎡ 计算真实交叠；也接受请求显式声明的交叠面积并校验不超过较小分区。
+- **两版施工图并存**：旧图是现场办理 A-1 阶段验收的依据；新图修订 A-1/A-2 边界并产生
+  交叠。提交新图与办理验收在同一 `BEGIN IMMEDIATE` 事务模型下串行化，可并发提交。
+- **老记录不可重绘**：验收单创建/办理时冻结 `snapshot`（图号、图版、分区区域、实际
+  面积、捕获时间），后续版图重绘不改写历史验收单；旧图记录原样保留。
+- **配额不重复占用**：验收侧校验网格交叠与声明式交叠——同一块重叠土面不能同时占用两张
+  已验收单的面积配额；复测任务按交叠键在台账去重，第二份任务领取同一交叠面会被拒绝。
+- **跨方案与待复核防护**：同一方案的新边界不得并入另一方案的未验收/待复核分区；交叠问题
+  状态为「待复核/复测中」时不计入已验收面积。
+- **随单裁决与余区复测**：效果评估页（`WorkbenchView` 中 `effect_assess` 的联动面板）
+  按覆盖图确认剩余分区并发起余区复测；领取任务时引擎裁决交叠面随哪一张验收单办理
+  （优先网格包含 → 旧版图沿革 → 同侧唯一验收单），分区调整后原验收单仍可作为承运单
+  继续办理被转出/交叠区域。
+
+内置试用场景（种子数据 `COV-PLOT001-REMEDY001`）：A-1 原面积 20㎡、A-2 原面积 30㎡，
+旧图 `DWG-A1A2-OLD-20260605` 无交叠；提交含 5㎡ 交叠的新图
+`DWG-A1A2-NEW-...` 与 A-1 按旧图的阶段验收单并发后，领取 5㎡ 余区复测任务会裁决随
+`ACC-A1-...`（A-1 旧图验收单）办理，已验收 20㎡ 不与复测任务重复计数。页面上的
+「一键跑通完整试用」会按该顺序自动执行并展示裁决横幅。
+
+主要工作流接口（均返回 `{ ok, message, ... }`，业务规则失败为 HTTP 200 + `ok:false`）：
+
+```text
+GET  /api/coverage/state                 覆盖图完整状态 + 汇总 + 台账
+POST /api/coverage/drawings              提交施工图新版本（regions/overlaps/overlap_area）
+POST /api/coverage/orders                登记并办理阶段验收单（zone + drawing_code/version）
+POST /api/coverage/orders/{id}/accept    办理已登记验收单
+POST /api/coverage/tasks                 发起余区/原申请复测任务
+POST /api/coverage/tasks/{id}/claim      评估员领取任务，返回随单裁决 routing
+POST /api/coverage/tasks/{id}/complete   提交复测结论
+GET  /api/coverage/ledger                配额台账与去重核对
+POST /api/coverage/reset-demo           重置 A-1/A-2 试用种子
+```
+
+同样的流程也可走统一契约：`POST /api/construction_drawing`、
+`POST /api/acceptance_order`（再 `POST /api/acceptance_order/{id}/actions`
+`{"action":"办理阶段验收"}`）、`POST /api/retest_task` 与动作
+`{"action":"领取复测任务"}`；`/api/acceptance-coverage/*` 与
+`/api/acceptance_coverage/*` 是上述专用接口的别名前缀。
 
 ## 约定
 
